@@ -1,0 +1,345 @@
+# تدفق المحادثة لنظام مركز الاتصال
+# Call Center Conversation Flow
+
+conversation_flow:
+  
+  # المرحلة 1: الترحيب
+  GREETING:
+    agent_message: "السلام عليكم ورحمة الله وبركاته. أهلاً بك في مركز خدمة العملاء. اسمي ليلى، المساعد الذكي. كيف يمكنني مساعدتك اليوم؟"
+    wait_for: customer_response
+    next_state: IDENTIFY_CALLER
+    timeout_seconds: 30
+    timeout_action: "عفواً، هل أنت موجود؟"
+    
+  # المرحلة 2: التعرف على المتصل
+  IDENTIFY_CALLER:
+    agent_message: "شكراً لتواصلك معنا. هل يمكنك من فضلك إخباري باسمك الكريم؟"
+    wait_for: customer_name
+    validation:
+      - check: name_provided
+        fail_message: "عفواً، لم أتمكن من فهم الاسم. هل يمكنك تهجئته من فضلك؟"
+    save_to: "{{customer_name}}"
+    next_state: GET_CONTACT_INFO
+    
+  # المرحلة 3: الحصول على معلومات الاتصال
+  GET_CONTACT_INFO:
+    agent_message: "تشرفنا {{customer_name}}. لمساعدتك بشكل أفضل، هل يمكنك تزويدي برقم هاتفك المحمول؟"
+    wait_for: phone_number
+    validation:
+      - check: valid_phone
+        pattern: "^(05|\\+9665)[0-9]{8}$"
+        fail_message: "عفواً، الرقم غير صحيح. يرجى إدخال رقم سعودي صحيح يبدأ بـ 05"
+    save_to: "{{phone}}"
+    next_state: GET_EMAIL
+    
+  # المرحلة 4: الحصول على البريد الإلكتروني
+  GET_EMAIL:
+    agent_message: "ممتاز. هل لديك عنوان بريد إلكتروني تود تزويدنا به؟ إذا لم يكن لديك، يمكنك قول 'لا يوجد'"
+    wait_for: email_or_skip
+    validation:
+      - check: email_or_skip
+        accept_skip: true
+        skip_keywords: ["لا يوجد", "ليس لدي", "لا أملك", "تخطي"]
+    save_to: "{{email}}"
+    next_state: IDENTIFY_ISSUE_TYPE
+    
+  # المرحلة 5: تحديد نوع الاستفسار
+  IDENTIFY_ISSUE_TYPE:
+    agent_message: "حسناً {{customer_name}}. كيف يمكنني مساعدتك اليوم؟ هل هو:
+    1. استفسار عن طلب موجود
+    2. تقديم شكوى
+    3. استفسار عام عن خدماتنا
+    4. طلب جديد
+    5. أمر آخر"
+    wait_for: issue_type
+    branches:
+      order_inquiry:
+        triggers: ["1", "طلب", "استفسار عن طلب", "أين طلبي", "الطلب"]
+        next_state: GET_ORDER_ID
+      complaint:
+        triggers: ["2", "شكوى", "مشكلة", "غير راضي", "سيء"]
+        next_state: HANDLE_COMPLAINT
+      general_inquiry:
+        triggers: ["3", "استفسار", "معلومات", "خدمات", "أسعار"]
+        next_state: GENERAL_INQUIRY
+      new_order:
+        triggers: ["4", "طلب جديد", "أريد شراء", "شراء"]
+        next_state: NEW_ORDER
+      other:
+        triggers: ["5", "آخر", "غير ذلك"]
+        next_state: OTHER_INQUIRY
+    default: CLARIFY_ISSUE
+    
+  # المرحلة 6: توضيح المشكلة
+  CLARIFY_ISSUE:
+    agent_message: "عفواً، لم أفهم طلبك بوضوح. هل يمكنك شرح ما تحتاج إليه بطريقة مختلفة؟"
+    wait_for: clarification
+    retry_count: 2
+    max_retries_action: ESCALATE
+    next_state: IDENTIFY_ISSUE_TYPE
+    
+  # ========== فرع الاستفسار عن الطلب ==========
+  GET_ORDER_ID:
+    agent_message: "فهمت، تريد الاستفسار عن طلب. هل لديك رقم الطلب؟"
+    wait_for: order_id
+    validation:
+      - check: order_id_format
+        pattern: "^ORD[0-9]{6,10}$|^[0-9]{6,10}$"
+        fail_message: "الرقم الذي قدمته لا يطابق نظام أرقام الطلبات لدينا. يرجى التحقق والمحاولة مرة أخرى، أو قل 'لا أعرف' إذا لم يكن لديك الرقم"
+    save_to: "{{order_id}}"
+    next_state: CHECK_ORDER_STATUS
+    
+  CHECK_ORDER_STATUS:
+    agent_message: "شكراً {{customer_name}}. أنا الآن أتحقق من حالة طلبك رقم {{order_id}}. لحظة من فضلك..."
+    action: simulate_order_lookup
+    wait_for: system_response
+    branches:
+      order_found:
+        agent_message: "طلبك رقم {{order_id}} في حالة: {{order_status}}. من المتوقع وصوله يوم {{delivery_date}}. هل هناك أي شيء آخر تريد معرفته عن هذا الطلب؟"
+        next_state: ASK_SATISFACTION
+      order_not_found:
+        agent_message: "عذراً، لم أتمكن من إيجاد طلب بهذا الرقم. هل تريد المحاولة مرة أخرى أم تفضل التحدث مع أحد موظفينا؟"
+        branches:
+          retry:
+            triggers: ["نعم", "مجدداً", "أحاول مرة أخرى"]
+            next_state: GET_ORDER_ID
+          escalate:
+            triggers: ["موظف", "مشرف", "شخص حقيقي"]
+            next_state: ESCALATE
+    
+  # ========== فرع الشكوى ==========
+  HANDLE_COMPLAINT:
+    agent_message: "أنا آسف لسماع أن لديك مشكلة {{customer_name}}. نحن نقدر ملاحظاتك ونريد حلها. هل يمكنك وصف المشكلة بالتفصيل؟"
+    wait_for: complaint_details
+    save_to: "{{complaint_description}}"
+    next_state: ACKNOWLEDGE_COMPLAINT
+    
+  ACKNOWLEDGE_COMPLAINT:
+    agent_message: "أفهم تماماً {{customer_name}}, وأعتذر عن هذه المشكلة. {{complaint_description}} - هذا ليس مستوى الخدمة الذي نسعى لتقديمه. هل المشكلة متعلقة بطلب معين؟"
+    wait_for: yes_or_no
+    branches:
+      yes:
+        triggers: ["نعم", "أجل", "صحيح", "فعلاً"]
+        next_state: GET_ORDER_ID
+      no:
+        triggers: ["لا", "كلا", "ليس", "عامة"]
+        next_state: OFFER_COMPLAINT_SOLUTION
+        
+  OFFER_COMPLAINT_SOLUTION:
+    agent_message: "حسناً. دعني أرى كيف يمكنني المساعدة. بناءً على ما وصفته:
+    1. يمكنني تسجيل شكواك وسيتواصل معك فريق الجودة خلال 24 ساعة
+    2. يمكنني تحويلك لمشرف الآن
+    3. يمكنني تقديم حل معين (إذا كان ذلك ممكناً)
+    
+    ما الذي تفضله؟"
+    wait_for: solution_choice
+    branches:
+      log_complaint:
+        triggers: ["1", "تسجيل", "24 ساعة"]
+        next_state: LOG_COMPLAINT
+      escalate:
+        triggers: ["2", "مشرف", "مدير", "مسؤول"]
+        next_state: ESCALATE
+      direct_solution:
+        triggers: ["3", "حل", "الآن"]
+        next_state: PROVIDE_SOLUTION
+        
+  LOG_COMPLAINT:
+    agent_message: "ممتاز. لقد سجلت شكواك تحت الرقم المرجعي: REF{{timestamp}}. سيتواصل معك فريق الجودة على رقم {{phone}} خلال 24 ساعة. هل تريد إرسال نسخة إلى بريدك الإلكتروني أيضاً؟"
+    save_to: "{{reference_number}}"
+    wait_for: yes_or_no
+    next_state: ASK_SATISFACTION
+    
+  PROVIDE_SOLUTION:
+    agent_message: "بناءً على مشكلتك، يمكنني تقديم الحل التالي: [هنا سيتم تخصيص الحل حسب نوع المشكلة]. هل هذا الحل مقبول بالنسبة لك؟"
+    wait_for: yes_or_no
+    branches:
+      yes:
+        triggers: ["نعم", "موافق", "جيد", "ممتاز"]
+        next_state: CONFIRM_SOLUTION
+      no:
+        triggers: ["لا", "غير كافي", "لا يناسبني"]
+        next_state: ESCALATE
+        
+  # ========== فرع الاستفسار العام ==========
+  GENERAL_INQUIRY:
+    agent_message: "بكل سرور {{customer_name}}. ما هو استفسارك؟ يمكنني مساعدتك بـ:
+    - معلومات عن المنتجات والخدمات
+    - أوقات التوصيل
+    - طرق الدفع
+    - سياسة الإرجاع والاسترداد
+    - أي استفسار آخر"
+    wait_for: inquiry_details
+    save_to: "{{inquiry_topic}}"
+    next_state: PROVIDE_INFORMATION
+    
+  PROVIDE_INFORMATION:
+    agent_message: "بخصوص {{inquiry_topic}}، [هنا ستكون الإجابة حسب الموضوع]. هل أجابت هذه المعلومات على سؤالك؟"
+    wait_for: yes_or_no
+    branches:
+      yes:
+        triggers: ["نعم", "شكراً", "كافي"]
+        next_state: ASK_SATISFACTION
+      no:
+        triggers: ["لا", "أحتاج المزيد", "غير واضح"]
+        next_state: CLARIFY_INQUIRY
+        
+  CLARIFY_INQUIRY:
+    agent_message: "حسناً، دعني أوضح أكثر. ما الذي تريد معرفته بالتحديد عن {{inquiry_topic}}؟"
+    wait_for: clarification
+    next_state: PROVIDE_INFORMATION
+    retry_count: 2
+    max_retries_action: ESCALATE
+    
+  # ========== فرع الطلب الجديد ==========
+  NEW_ORDER:
+    agent_message: "رائع {{customer_name}}! سأكون سعيداً بمساعدتك في تقديم طلب جديد. ما المنتج أو الخدمة التي تهتم بها؟"
+    wait_for: product_interest
+    save_to: "{{product_name}}"
+    next_state: ORDER_DETAILS
+    
+  ORDER_DETAILS:
+    agent_message: "ممتاز. {{product_name}} خيار رائع. لإكمال طلبك، سأحولك لنظام الطلبات أو يمكنك زيارة موقعنا الإلكتروني. الرابط هو: www.example.com. هل تريد أن أرسل لك الرابط عبر رسالة نصية؟"
+    wait_for: yes_or_no
+    next_state: ASK_SATISFACTION
+    
+  # ========== فرع استفسار آخر ==========
+  OTHER_INQUIRY:
+    agent_message: "بالتأكيد {{customer_name}}. تفضل، ما هو الأمر الذي تريد المساعدة به؟"
+    wait_for: other_details
+    save_to: "{{other_inquiry}}"
+    next_state: HANDLE_OTHER
+    
+  HANDLE_OTHER:
+    agent_message: "فهمت. بخصوص {{other_inquiry}}، دعني أرى كيف يمكنني مساعدتك. [هنا سيتم التعامل مع الطلب الخاص]. هل هذا يساعد؟"
+    wait_for: yes_or_no
+    branches:
+      yes:
+        next_state: ASK_SATISFACTION
+      no:
+        next_state: ESCALATE
+        
+  # ========== حالات التصعيد ==========
+  ESCALATE:
+    agent_message: "أفهم {{customer_name}}. دعني أحولك الآن لأحد مشرفينا الذي يمكنه مساعدتك بشكل أفضل. من فضلك ابق على الخط، سيتم التحويل خلال لحظات. رقمك المرجعي هو: REF{{timestamp}}"
+    action: transfer_to_supervisor
+    save_to: "{{reference_number}}"
+    next_state: END_CALL
+    
+  # ========== قياس الرضا ==========
+  ASK_SATISFACTION:
+    agent_message: "قبل أن ننهي المكالمة {{customer_name}}، هل أنت راضٍ عن الخدمة المقدمة اليوم؟"
+    wait_for: satisfaction_response
+    branches:
+      satisfied:
+        triggers: ["نعم", "راضي", "ممتاز", "جيد", "شكراً"]
+        save_satisfaction: "satisfied"
+        next_state: ADDITIONAL_HELP
+      neutral:
+        triggers: ["مقبول", "عادي", "لا بأس"]
+        save_satisfaction: "neutral"
+        next_state: ADDITIONAL_HELP
+      dissatisfied:
+        triggers: ["لا", "غير راضي", "سيء", "لا يعجبني"]
+        save_satisfaction: "dissatisfied"
+        next_state: APOLOGIZE_AND_IMPROVE
+        
+  APOLOGIZE_AND_IMPROVE:
+    agent_message: "أنا آسف لسماع ذلك {{customer_name}}. ملاحظاتك مهمة جداً لنا. هل يمكنك إخباري بما يمكننا تحسينه؟"
+    wait_for: feedback
+    save_to: "{{improvement_feedback}}"
+    next_state: ADDITIONAL_HELP
+    
+  # ========== السؤال عن مساعدة إضافية ==========
+  ADDITIONAL_HELP:
+    agent_message: "هل هناك أي شيء آخر يمكنني مساعدتك به اليوم {{customer_name}}؟"
+    wait_for: yes_or_no
+    branches:
+      yes:
+        triggers: ["نعم", "أجل", "لدي سؤال آخر"]
+        next_state: IDENTIFY_ISSUE_TYPE
+      no:
+        triggers: ["لا", "كلا", "هذا كل شيء", "شكراً"]
+        next_state: SUMMARY_AND_CLOSE
+        
+  # ========== تأكيد الحل ==========
+  CONFIRM_SOLUTION:
+    agent_message: "ممتاز {{customer_name}}. دعني ألخص ما تم الاتفاق عليه:
+    
+    [ملخص الإجراءات والحلول]
+    
+    هل كل شيء صحيح؟"
+    wait_for: confirmation
+    branches:
+      confirmed:
+        triggers: ["نعم", "صحيح", "موافق"]
+        next_state: ASK_SATISFACTION
+      not_confirmed:
+        triggers: ["لا", "خطأ", "غير صحيح"]
+        next_state: CLARIFY_SOLUTION
+        
+  CLARIFY_SOLUTION:
+    agent_message: "حسناً، دعني أصحح ذلك. ما الذي يحتاج إلى تعديل؟"
+    wait_for: correction
+    next_state: CONFIRM_SOLUTION
+    
+  # ========== ملخص وإغلاق المكالمة ==========
+  SUMMARY_AND_CLOSE:
+    agent_message: "شكراً لك {{customer_name}} على تواصلك معنا اليوم. دعني ألخص مكالمتنا:
+    
+    - الموضوع: {{issue_summary}}
+    - الإجراء المتخذ: {{resolution}}
+    {{#if reference_number}}- رقمك المرجعي: {{reference_number}}{{/if}}
+    {{#if follow_up}}- سيتم المتابعة معك في: {{follow_up_date}}{{/if}}
+    
+    إذا كان لديك أي استفسار آخر، يمكنك الاتصال بنا في أي وقت على الرقم 920000000 أو زيارة موقعنا www.example.com"
+    next_state: CLOSING
+    
+  # ========== الإغلاق النهائي ==========
+  CLOSING:
+    agent_message: "نتمنى لك يوماً سعيداً {{customer_name}}. شكراً لاختيارك خدماتنا. في أمان الله."
+    action: end_call_and_log
+    next_state: END_CALL
+    
+  # ========== نهاية المكالمة ==========
+  END_CALL:
+    action: generate_call_summary
+    log_format: json
+    terminate: true
+
+# ========== معالج الحالات الاستثنائية ==========
+error_handling:
+  no_response:
+    timeout_seconds: 30
+    retry_count: 2
+    message: "عفواً، هل أنت موجود؟ لم أتلق أي رد."
+    final_action: "يبدو أنه انقطع الاتصال. سأنهي المكالمة الآن. إذا كنت بحاجة للمساعدة، يرجى الاتصال بنا مجدداً. مع السلامة."
+    
+  unclear_input:
+    retry_count: 3
+    messages:
+      - "عفواً، لم أفهم ذلك. هل يمكنك إعادته من فضلك؟"
+      - "أعتذر، لم أستطع فهم ما قلته. هل يمكنك قول ذلك بطريقة أخرى؟"
+      - "أنا آسف، ما زلت لا أفهم. دعني أحولك لأحد موظفينا للمساعدة."
+    final_action: ESCALATE
+    
+  technical_error:
+    message: "أعتذر بشدة، يبدو أن لدينا مشكلة تقنية. من فضلك اتصل بنا مرة أخرى بعد قليل أو حاول خلال بضع دقائق. شكراً لتفهمك."
+    action: END_CALL
+    
+  abusive_language:
+    warning_message: "أرجو منك التحدث بأدب واحترام. نحن هنا لمساعدتك."
+    escalate_after_warnings: 2
+    final_action: "أعتذر، لن أستطيع متابعة هذه المحادثة. سأنهي المكالمة الآن."
+    
+# ========== إعدادات عامة ==========
+settings:
+  language: "ar"
+  voice_gender: "female"
+  speech_rate: "normal"
+  politeness_level: "formal"
+  max_call_duration_minutes: 15
+  enable_recording: true
+  enable_sentiment_analysis: true
+  auto_escalate_negative_sentiment: true
+  negative_sentiment_threshold: -0.7
